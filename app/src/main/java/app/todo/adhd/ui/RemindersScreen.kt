@@ -7,6 +7,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.todo.adhd.data.DayMode
 import app.todo.adhd.data.MsgType
 import app.todo.adhd.data.ReminderSchedule
 import app.todo.adhd.data.Repo
@@ -60,16 +62,21 @@ fun fmtTime(min: Int): String {
 
 fun fmtDays(mask: Int): String = when (mask) {
     0b1111111 -> "Every day"
-    0b0011111 -> "Mon–Fri"
-    0b1100000 -> "Weekends"
     0 -> "No days"
     else -> DAY_LETTERS.filterIndexed { i, _ -> mask and (1 shl i) != 0 }.joinToString(", ")
 }
 
+fun dayLabel(s: ReminderSchedule): String = when (s.dayMode) {
+    DayMode.EVERYDAY -> "Every day"
+    DayMode.WEEKDAYS -> "Weekdays (${fmtDays(Repo.weekdayMask)})"
+    DayMode.WEEKEND -> "Weekend (${fmtDays(Repo.weekendMask)})"
+    else -> fmtDays(s.daysMask)
+}
+
 fun describeWhen(s: ReminderSchedule): String = when (s.trigger) {
-    Trigger.FIRST_UNLOCK -> "First unlock after ${fmtTime(s.timeMin)} · ${fmtDays(s.daysMask)}"
-    Trigger.INTERVAL -> "Every ${s.intervalMin} min, ${fmtTime(s.windowStartMin)}–${fmtTime(s.windowEndMin)} · ${fmtDays(s.daysMask)}"
-    else -> "${fmtDays(s.daysMask)} at ${fmtTime(s.timeMin)}"
+    Trigger.FIRST_UNLOCK -> "First unlock after ${fmtTime(s.timeMin)} · ${dayLabel(s)}"
+    Trigger.INTERVAL -> "Every ${s.intervalMin} min, ${fmtTime(s.windowStartMin)}–${fmtTime(s.windowEndMin)} · ${dayLabel(s)}"
+    else -> "${dayLabel(s)} at ${fmtTime(s.timeMin)}"
 }
 
 fun describeWhat(s: ReminderSchedule): String {
@@ -89,6 +96,7 @@ fun describeWhat(s: ReminderSchedule): String {
 fun RemindersScreen(modifier: Modifier, onEdit: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     val schedules by remember { Repo.db.schedules().allFlow() }.collectAsState(initial = emptyList())
+    var weekend by remember { mutableStateOf(Repo.weekendMask) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize().background(C.Bg),
@@ -101,7 +109,32 @@ fun RemindersScreen(modifier: Modifier, onEdit: (Long) -> Unit) {
                 Text("Reminders", color = C.Ink, fontSize = 40.sp, fontWeight = FontWeight.Bold)
             }
         }
-        items(schedules, key = { it.id }) { s ->
+        item(key = "weekend") {
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.Surface).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("My weekend", color = C.Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Schedules set to “Weekdays” or “Weekend” follow these days.", color = C.Muted, fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { i, d ->
+                        val on = weekend and (1 shl i) != 0
+                        Box(
+                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
+                                .background(if (on) C.Accent else Color.Transparent)
+                                .border(1.5.dp, if (on) C.Accent else C.Outline, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    weekend = weekend xor (1 shl i)
+                                    val m = weekend
+                                    scope.launch(Dispatchers.IO) { Repo.setWeekend(m) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) { Text(d, color = if (on) Color.White else C.Ink, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+        items(schedules, key = { "$weekend-${it.id}" }) { s ->
             Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.Surface)
                     .clickable { onEdit(s.id) }.padding(16.dp),

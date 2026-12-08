@@ -30,7 +30,7 @@ object ReminderScheduler {
             Trigger.AT_TIME -> {
                 for (d in 0..7) {
                     val date = now.toLocalDate().plusDays(d.toLong())
-                    if (!dayEnabled(s.daysMask, date)) continue
+                    if (!dayEnabled(Repo.effectiveMask(s), date)) continue
                     val t = at(date, s.timeMin)
                     if (t.isAfter(now)) return t
                 }
@@ -42,7 +42,7 @@ object ReminderScheduler {
                 val step = s.intervalMin.coerceAtLeast(5)
                 for (d in 0..7) {
                     val date = now.toLocalDate().plusDays(d.toLong())
-                    if (!dayEnabled(s.daysMask, date)) continue
+                    if (!dayEnabled(Repo.effectiveMask(s), date)) continue
                     var m = s.windowStartMin
                     while (m <= s.windowEndMin) {
                         val t = at(date, m)

@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.todo.adhd.data.DayMode
 import app.todo.adhd.data.MsgType
 import app.todo.adhd.data.ReminderSchedule
 import app.todo.adhd.data.Repo
@@ -155,7 +156,20 @@ fun EditScheduleScreen(id: Long, modifier: Modifier, onClose: () -> Unit) {
 
             Card {
                 Label("Which days")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(cur.dayMode == DayMode.EVERYDAY, { s = cur.copy(dayMode = DayMode.EVERYDAY) }, { Text("Every day") })
+                    FilterChip(cur.dayMode == DayMode.WEEKDAYS, { s = cur.copy(dayMode = DayMode.WEEKDAYS) }, { Text("Weekdays") })
+                    FilterChip(cur.dayMode == DayMode.WEEKEND, { s = cur.copy(dayMode = DayMode.WEEKEND) }, { Text("Weekend") })
+                    FilterChip(cur.dayMode == DayMode.CUSTOM, { s = cur.copy(dayMode = DayMode.CUSTOM) }, { Text("Pick days") })
+                }
+                when (cur.dayMode) {
+                    DayMode.WEEKDAYS -> Text("Your weekdays: ${fmtDays(Repo.weekdayMask)}. Change your weekend on the Reminders screen.",
+                        color = C.Muted, fontSize = 13.sp)
+                    DayMode.WEEKEND -> Text("Your weekend: ${fmtDays(Repo.weekendMask)}. Change it on the Reminders screen.",
+                        color = C.Muted, fontSize = 13.sp)
+                    else -> {}
+                }
+                if (cur.dayMode == DayMode.CUSTOM) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { i, d ->
                         val on = cur.daysMask and (1 shl i) != 0
                         Box(

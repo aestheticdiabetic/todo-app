@@ -33,17 +33,37 @@ object Repo {
         get() = prefs().getLong("lastTickAt", 0L)
         set(v) { prefs().edit().putLong("lastTickAt", v).apply() }
 
+    /** Which days count as the weekend (bit 0 = Monday ... bit 6 = Sunday). Default Sat + Sun. */
+    var weekendMask: Int
+        get() = prefs().getInt("weekendMask", 0b1100000)
+        set(v) { prefs().edit().putInt("weekendMask", v).apply() }
+
+    val weekdayMask: Int get() = 0b1111111 and weekendMask.inv()
+
+    /** The days a schedule actually runs on, after applying the weekend setting. */
+    fun effectiveMask(s: ReminderSchedule): Int = when (s.dayMode) {
+        DayMode.EVERYDAY -> 0b1111111
+        DayMode.WEEKDAYS -> weekdayMask
+        DayMode.WEEKEND -> weekendMask
+        else -> s.daysMask
+    }
+
+    suspend fun setWeekend(mask: Int) {
+        weekendMask = mask
+        ReminderScheduler.rescheduleAll(app)
+    }
+
     /** Default reminder schedules, created on first launch. All of them can be edited or deleted. */
     suspend fun seedIfNeeded() {
         if (prefs().getBoolean("seeded", false)) return
         val dao = db.schedules()
         if (dao.all().isEmpty()) {
             dao.insert(ReminderSchedule(name = "Plan tomorrow", msgType = MsgType.PLAN_TOMORROW,
-                trigger = Trigger.AT_TIME, timeMin = 21 * 60 + 30))
+                trigger = Trigger.AT_TIME, dayMode = DayMode.EVERYDAY, timeMin = 21 * 60 + 30))
             dao.insert(ReminderSchedule(name = "Morning summary", msgType = MsgType.SUMMARY,
-                trigger = Trigger.FIRST_UNLOCK, daysMask = 0b0011111, timeMin = 6 * 60))
+                trigger = Trigger.FIRST_UNLOCK, dayMode = DayMode.WEEKDAYS, timeMin = 6 * 60))
             dao.insert(ReminderSchedule(name = "Weekend morning summary", msgType = MsgType.SUMMARY,
-                trigger = Trigger.FIRST_UNLOCK, daysMask = 0b1100000, timeMin = 8 * 60 + 30))
+                trigger = Trigger.FIRST_UNLOCK, dayMode = DayMode.WEEKEND, timeMin = 8 * 60 + 30))
             dao.insert(ReminderSchedule(name = "Extra nudges", msgType = MsgType.NUDGE,
                 trigger = Trigger.INTERVAL, daysMask = 0b0010101, windowStartMin = 9 * 60,
                 windowEndMin = 17 * 60, intervalMin = 45, pauseAfterTickMin = 45))

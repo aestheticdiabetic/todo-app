@@ -53,6 +53,13 @@ object MsgType {
     const val NUDGE = "NUDGE"
 }
 
+object DayMode {
+    const val EVERYDAY = "EVERYDAY"
+    const val WEEKDAYS = "WEEKDAYS"
+    const val WEEKEND = "WEEKEND"
+    const val CUSTOM = "CUSTOM"
+}
+
 object Trigger {
     const val AT_TIME = "AT_TIME"
     const val FIRST_UNLOCK = "FIRST_UNLOCK"
@@ -66,6 +73,8 @@ data class ReminderSchedule(
     val msgType: String,
     val trigger: String,
     val enabled: Boolean = true,
+    /** DayMode: EVERYDAY, WEEKDAYS, WEEKEND (both follow the user's weekend setting) or CUSTOM (uses daysMask). */
+    val dayMode: String = DayMode.CUSTOM,
     val daysMask: Int = 0b1111111,
     /** Minutes after midnight. Used by AT_TIME and FIRST_UNLOCK ("after this time"). */
     val timeMin: Int = 21 * 60 + 30,

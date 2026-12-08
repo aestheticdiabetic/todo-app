@@ -66,7 +66,7 @@ class UnlockService : Service() {
         val nowMin = LocalTime.now().let { it.hour * 60 + it.minute }
         for (s in Repo.db.schedules().all()) {
             if (!s.enabled || s.trigger != Trigger.FIRST_UNLOCK) continue
-            if (!ReminderScheduler.dayEnabled(s.daysMask, today)) continue
+            if (!ReminderScheduler.dayEnabled(Repo.effectiveMask(s), today)) continue
             if (nowMin < s.timeMin || s.lastFiredEpochDay == today.toEpochDay()) continue
             Notifier.post(this, s)
             Repo.db.schedules().update(s.copy(lastFiredEpochDay = today.toEpochDay()))

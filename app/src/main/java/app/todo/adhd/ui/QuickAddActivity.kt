@@ -198,7 +198,7 @@ private fun TaskSheet(existing: Task?, initialWhen: String, startVoice: Boolean,
                     val spec = when (repeat) {
                         Repeat.NEVER -> null
                         Repeat.DAILY -> RepeatSpec("WEEKLY", 0b1111111)
-                        Repeat.WEEKDAYS -> RepeatSpec("WEEKLY", 0b0011111)
+                        Repeat.WEEKDAYS -> RepeatSpec("WEEKLY", Repo.weekdayMask)
                         Repeat.WEEKLY -> RepeatSpec("WEEKLY", 1 shl (d.dayOfWeek.value - 1))
                         Repeat.MONTHLY -> RepeatSpec("MONTHLY", dayOfMonth = d.dayOfMonth)
                     }

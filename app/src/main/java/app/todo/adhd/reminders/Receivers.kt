@@ -23,7 +23,7 @@ class AlarmReceiver : BroadcastReceiver() {
             ReminderScheduler.ACTION_FIRE -> {
                 val id = intent.getLongExtra(ReminderScheduler.EXTRA_ID, -1)
                 Repo.db.schedules().get(id)?.let { s ->
-                    if (s.enabled && ReminderScheduler.dayEnabled(s.daysMask, java.time.LocalDate.now())) {
+                    if (s.enabled && ReminderScheduler.dayEnabled(Repo.effectiveMask(s), java.time.LocalDate.now())) {
                         Notifier.post(context, s)
                     }
                 }
