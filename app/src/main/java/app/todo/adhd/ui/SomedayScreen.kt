@@ -87,7 +87,7 @@ fun SomedayScreen(modifier: Modifier) {
         ExtendedFloatingActionButton(
             onClick = { ctx.startActivity(QuickAddActivity.intent(ctx, whenChoice = "someday")) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
-            containerColor = C.Accent, contentColor = Color.White, shape = RoundedCornerShape(18.dp),
+            containerColor = C.Accent, contentColor = C.OnAccent, shape = RoundedCornerShape(18.dp),
             icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add idea", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
         )
     }

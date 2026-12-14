@@ -178,7 +178,7 @@ fun EditScheduleScreen(id: Long, modifier: Modifier, onClose: () -> Unit) {
                                 .border(1.5.dp, if (on) C.Accent else C.Outline, RoundedCornerShape(12.dp))
                                 .clickable { s = cur.copy(daysMask = cur.daysMask xor (1 shl i)) },
                             contentAlignment = Alignment.Center,
-                        ) { Text(d, color = if (on) Color.White else C.Ink, fontWeight = FontWeight.SemiBold) }
+                        ) { Text(d, color = if (on) C.OnAccent else C.Ink, fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }
@@ -211,7 +211,7 @@ fun EditScheduleScreen(id: Long, modifier: Modifier, onClose: () -> Unit) {
             Button(
                 onClick = { scope.launch { withContext(Dispatchers.IO) { Repo.saveSchedule(cur) }; onClose() } },
                 modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.OnAccent),
             ) { Text("Save", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
 
             if (id != 0L) {

@@ -35,15 +35,18 @@ import androidx.glance.unit.ColorProvider
 import app.todo.adhd.data.Repo
 import app.todo.adhd.data.Task
 import app.todo.adhd.ui.MainActivity
+import app.todo.adhd.ui.Palettes
 import app.todo.adhd.ui.QuickAddActivity
 
-private val Surface = ColorProvider(Color(0xFF221F45))
-private val Inner = ColorProvider(Color(0xFF14122B))
-private val Accent = ColorProvider(Color(0xFF6C5CE7))
-private val Ink = ColorProvider(Color(0xFFF1EFFF))
-private val Muted = ColorProvider(Color(0xFFABA6D6))
+private val pal get() = Palettes.saved()
+private val Surface get() = ColorProvider(pal.surface)
+private val Inner get() = ColorProvider(pal.bg)
+private val Accent get() = ColorProvider(pal.accent)
+private val OnAccent get() = ColorProvider(pal.onAccent)
+private val Ink get() = ColorProvider(pal.text)
+private val Muted get() = ColorProvider(pal.muted)
 private val Amber = ColorProvider(Color(0xFFFFB870))
-private val AccentSoft = ColorProvider(Color(0xFFB9AEFF))
+private val AccentSoft get() = ColorProvider(pal.accent)
 
 object Widgets {
     suspend fun updateAll(ctx: Context) {
@@ -61,7 +64,7 @@ private fun AddButton(size: Int) {
             .clickable(actionStartActivity<QuickAddActivity>()),
         contentAlignment = Alignment.Center,
     ) {
-        Text("+", style = TextStyle(color = ColorProvider(Color.White), fontSize = 26.sp, fontWeight = FontWeight.Bold))
+        Text("+", style = TextStyle(color = OnAccent, fontSize = 26.sp, fontWeight = FontWeight.Bold))
     }
 }
 

@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import app.todo.adhd.data.RepeatSpec
 import app.todo.adhd.data.Repo
 import app.todo.adhd.data.Task
+import app.todo.adhd.data.TaskKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +83,7 @@ class QuickAddActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.init(this)
+        C.load()
         val whenChoice = intent.getStringExtra(EXTRA_WHEN) ?: "today"
         val voice = intent.getBooleanExtra(EXTRA_VOICE, false)
         val taskId = intent.getLongExtra(EXTRA_TASK, 0L)
@@ -155,6 +157,7 @@ private fun TaskSheet(existing: Task?, initialWhen: String, startVoice: Boolean,
     var groups by remember { mutableStateOf(DEFAULT_GROUPS) }
     var repeat by remember { mutableStateOf(Repeat.NEVER) }
     var rollOver by remember { mutableStateOf(existing?.rollOver ?: true) }
+    var askWeight by remember { mutableStateOf(existing?.kind == TaskKind.WEIGH_IN) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showRepeatMenu by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -202,16 +205,22 @@ private fun TaskSheet(existing: Task?, initialWhen: String, startVoice: Boolean,
                         Repeat.WEEKLY -> RepeatSpec("WEEKLY", 1 shl (d.dayOfWeek.value - 1))
                         Repeat.MONTHLY -> RepeatSpec("MONTHLY", dayOfMonth = d.dayOfMonth)
                     }
-                    Repo.addTask(title, d.toEpochDay(), someday, group, rollOver, if (someday) null else spec)
+                    Repo.addTask(title, d.toEpochDay(), someday, group, rollOver, if (someday) null else spec,
+                        taskKind = if (askWeight && !someday) TaskKind.WEIGH_IN else null)
                 } else {
                     val keepOverdueDate = whenSel == When.TODAY && (existing.dueEpochDay ?: Long.MAX_VALUE) < today.toEpochDay()
-                    Repo.update(existing.copy(
+                    val updated = existing.copy(
                         title = title.trim(),
                         someday = someday,
                         somedayGroup = if (someday) group else null,
                         dueEpochDay = if (someday) null else if (keepOverdueDate) existing.dueEpochDay else dueDate().toEpochDay(),
                         rollOver = rollOver,
-                    ))
+                    )
+                    Repo.update(updated)
+                    val wantWeigh = askWeight && !someday
+                    if (existing.kind != TaskKind.SESSION && wantWeigh != (existing.kind == TaskKind.WEIGH_IN)) {
+                        Repo.setWeighIn(updated, wantWeigh)
+                    }
                 }
             }
             onClose()
@@ -299,13 +308,23 @@ private fun TaskSheet(existing: Task?, initialWhen: String, startVoice: Boolean,
                         Text("If not done, roll over to the next day", modifier = Modifier.weight(1f), color = C.Ink, fontSize = 16.sp)
                         Switch(checked = rollOver, onCheckedChange = { rollOver = it })
                     }
+                    if (existing?.kind != TaskKind.SESSION) {
+                        HorizontalDivider(color = C.Track)
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Ask for my weight when ticked", color = C.Ink, fontSize = 16.sp)
+                                Text("Saves it to Fitness › Body weight", color = C.Muted, fontSize = 13.sp)
+                            }
+                            Switch(checked = askWeight, onCheckedChange = { askWeight = it })
+                        }
+                    }
                 }
             }
 
             Button(
                 onClick = { save() }, enabled = title.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = androidx.compose.ui.graphics.Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.OnAccent),
             ) {
                 Text(
                     when {

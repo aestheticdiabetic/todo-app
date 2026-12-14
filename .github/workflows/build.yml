@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:
@@ -43,7 +43,9 @@ jobs:
           name: todo-app-apk
           path: todo-app-${{ github.run_number }}.apk
 
+      # Only builds of main become releases; other branches are test builds (APK in the run's artifacts).
       - name: Publish as a release (easy phone download)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

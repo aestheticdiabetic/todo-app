@@ -129,7 +129,7 @@ fun RemindersScreen(modifier: Modifier, onEdit: (Long) -> Unit) {
                                     scope.launch(Dispatchers.IO) { Repo.setWeekend(m) }
                                 },
                             contentAlignment = Alignment.Center,
-                        ) { Text(d, color = if (on) Color.White else C.Ink, fontWeight = FontWeight.SemiBold) }
+                        ) { Text(d, color = if (on) C.OnAccent else C.Ink, fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }

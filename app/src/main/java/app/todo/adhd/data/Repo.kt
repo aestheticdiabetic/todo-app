@@ -71,12 +71,103 @@ object Repo {
         prefs().edit().putBoolean("seeded", true).apply()
     }
 
-    /** Runs at startup, after boot and just after midnight. */
-    suspend fun runMaintenance() = maintenanceLock.withLock {
-        seedIfNeeded()
-        val today = today()
-        db.tasks().dropMissed(today)
-        for (rule in db.rules().active()) generate(rule, today)
+    /** Runs at startup, after boot and just after midnight. Receivers pass sync = false: they only get ~10 s. */
+    suspend fun runMaintenance(sync: Boolean = true) {
+        maintenanceLock.withLock {
+            seedIfNeeded()
+            seedExercisesIfNeeded()
+            val today = today()
+            db.tasks().dropMissed(today)
+            for (rule in db.rules().active()) generate(rule, today)
+        }
+        if (sync) try { syncOpenAthlete() } catch (_: Exception) { }
+    }
+
+    // ---- OpenAthlete ----
+
+    /** The private calendar-feed link from OpenAthlete. Stays on the phone. */
+    var openAthleteUrl: String
+        get() = prefs().getString("oaUrl", "") ?: ""
+        set(v) { prefs().edit().putString("oaUrl", v.trim()).apply() }
+
+    var lastSyncAt: Long
+        get() = prefs().getLong("oaLastSync", 0L)
+        set(v) { prefs().edit().putLong("oaLastSync", v).apply() }
+
+    private val syncLock = Mutex()
+
+    /** Fetches the feed and updates session tasks. Throws if the feed can't be read. */
+    suspend fun syncOpenAthlete(): OpenAthlete.SyncResult? {
+        val url = openAthleteUrl
+        if (url.isBlank()) return null
+        return syncLock.withLock {
+            val ics = OpenAthlete.fetch(url)
+            val result = OpenAthlete.sync(db, ics, today())
+            lastSyncAt = System.currentTimeMillis()
+            afterChange()
+            result
+        }
+    }
+
+    // ---- Fitness ----
+
+    suspend fun seedExercisesIfNeeded() {
+        if (prefs().getBoolean("exercisesSeeded", false)) return
+        if (db.exercises().count() == 0) {
+            for (name in Muscles.starter) {
+                val g = Muscles.guess(name)
+                db.exercises().insert(Exercise(name = name, muscle = g.muscle, sub = g.sub,
+                    secondary = g.secondary.joinToString(",").ifEmpty { null }))
+            }
+        }
+        prefs().edit().putBoolean("exercisesSeeded", true).apply()
+    }
+
+    /** Finds an exercise by name, or adds it with a guessed muscle group. */
+    suspend fun exerciseFor(name: String): Exercise {
+        val clean = name.trim()
+        db.exercises().byName(clean)?.let { return it }
+        val g = Muscles.guess(clean)
+        val e = Exercise(name = clean, muscle = g.muscle, sub = g.sub, secondary = g.secondary.joinToString(",").ifEmpty { null })
+        return e.copy(id = db.exercises().insert(e))
+    }
+
+    suspend fun saveExercise(e: Exercise): Long =
+        if (e.id == 0L) db.exercises().insert(e) else { db.exercises().update(e); e.id }
+
+    suspend fun deleteExercise(e: Exercise) {
+        db.sets().deleteForExercise(e.id)
+        db.exercises().delete(e)
+    }
+
+    suspend fun logSet(exerciseId: Long, kg: Double, reps: Int, timed: Boolean, taskId: Long?) {
+        db.sets().insert(WorkoutSet(exerciseId = exerciseId, epochDay = today(), kg = kg, reps = reps,
+            timed = timed, taskId = taskId))
+    }
+
+    suspend fun deleteSet(s: WorkoutSet) = db.sets().delete(s)
+
+    suspend fun addWeight(kg: Double, day: Long = today()) {
+        db.weights().insert(WeightEntry(epochDay = day, kg = kg))
+    }
+
+    suspend fun deleteWeight(w: WeightEntry) = db.weights().delete(w)
+
+    /** Ticks off a weigh-in task, saving the weight unless it was skipped (kg = null). */
+    suspend fun completeWeighIn(t: Task, kg: Double?) {
+        if (kg != null) addWeight(kg)
+        if (!t.done) toggleDone(t)
+    }
+
+    /** Turns "ask for my weight when ticked" on or off, for a repeating task's future copies too. */
+    suspend fun setWeighIn(t: Task, on: Boolean) {
+        val kind = if (on) TaskKind.WEIGH_IN else null
+        db.tasks().update(t.copy(kind = kind))
+        t.ruleId?.let { id ->
+            db.rules().get(id)?.let { db.rules().update(it.copy(taskKind = kind)) }
+            db.tasks().setKindForRule(id, kind)
+        }
+        afterChange()
     }
 
     private suspend fun generate(rule: RecurringRule, today: Long) {
@@ -87,7 +178,7 @@ object Repo {
         while (day <= through) {
             if (matches(rule, LocalDate.ofEpochDay(day)) && db.tasks().countForRule(rule.id, day) == 0) {
                 db.tasks().insert(Task(title = rule.title, dueEpochDay = day, rollOver = rule.rollOver,
-                    ruleId = rule.id, sortOrder = db.tasks().maxOrder() + 1))
+                    ruleId = rule.id, kind = rule.taskKind, sortOrder = db.tasks().maxOrder() + 1))
             }
             day++
         }
@@ -101,19 +192,19 @@ object Repo {
 
     suspend fun addTask(
         title: String, dueEpochDay: Long?, someday: Boolean, group: String?,
-        rollOver: Boolean, repeat: RepeatSpec?,
+        rollOver: Boolean, repeat: RepeatSpec?, taskKind: String? = null,
     ) {
         val clean = title.trim()
         if (clean.isEmpty()) return
         if (repeat != null && dueEpochDay != null && !someday) {
             val id = db.rules().insert(RecurringRule(title = clean, kind = repeat.kind,
                 daysMask = repeat.daysMask, dayOfMonth = repeat.dayOfMonth, rollOver = rollOver,
-                startEpochDay = dueEpochDay, generatedThrough = dueEpochDay - 1))
+                startEpochDay = dueEpochDay, generatedThrough = dueEpochDay - 1, taskKind = taskKind))
             db.rules().get(id)?.let { generate(it, today()) }
         } else {
             db.tasks().insert(Task(title = clean, dueEpochDay = if (someday) null else dueEpochDay,
                 someday = someday, somedayGroup = if (someday) group else null, rollOver = rollOver,
-                sortOrder = db.tasks().maxOrder() + 1))
+                kind = if (someday) null else taskKind, sortOrder = db.tasks().maxOrder() + 1))
         }
         afterChange()
     }

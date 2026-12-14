@@ -29,7 +29,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
             }
             ReminderScheduler.ACTION_MAINTENANCE -> {
-                Repo.runMaintenance()
+                Repo.runMaintenance(sync = false)
                 Widgets.updateAll(context)
             }
         }
@@ -40,7 +40,7 @@ class AlarmReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = runAsync {
         Repo.init(context)
-        Repo.runMaintenance()
+        Repo.runMaintenance(sync = false)
         Widgets.updateAll(context)
         ReminderScheduler.rescheduleAll(context)
     }

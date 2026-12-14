@@ -19,21 +19,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,14 +50,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.todo.adhd.data.OpenAthlete
 import app.todo.adhd.data.Repo
 import app.todo.adhd.data.Task
+import app.todo.adhd.data.TaskKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,22 +77,50 @@ fun rememberToday(): Long {
     return today
 }
 
+/** "45 min · 7 exercises" style summary for an OpenAthlete task. */
+fun sessionMeta(t: Task): String {
+    val parts = mutableListOf<String>()
+    t.details?.lines()?.firstOrNull { it.startsWith("Duration:") }?.let { parts.add(it.removePrefix("Duration:").trim()) }
+    t.details?.lines()?.firstOrNull { it.startsWith("Distance:") }?.let { parts.add(it.removePrefix("Distance:").trim()) }
+    val n = OpenAthlete.exercises(t.details).size
+    if (n > 0) parts.add("$n exercises")
+    return (listOf("From OpenAthlete") + parts).joinToString(" · ")
+}
+
+fun isLoggable(t: Task) = t.kind == TaskKind.SESSION && OpenAthlete.exercises(t.details).isNotEmpty()
+
 @Composable
-fun TodayScreen(modifier: Modifier) {
+fun TodayScreen(modifier: Modifier, onOpenSession: (Long) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = rememberToday()
     val tasksFromDb by remember(today) { Repo.db.tasks().todayFlow(today) }.collectAsState(initial = emptyList())
     val upcoming by remember(today) { Repo.db.tasks().upcomingFlow(today) }.collectAsState(initial = emptyList())
 
-    // Local copy so dragging is smooth; synced from the database whenever not dragging.
+    // Local copy of the open tasks so dragging is smooth; synced from the database whenever not dragging.
     var list by remember { mutableStateOf(listOf<Task>()) }
     var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(tasksFromDb) { if (!dragging) list = tasksFromDb }
+    LaunchedEffect(tasksFromDb) { if (!dragging) list = tasksFromDb.filter { !it.done } }
+    val doneTasks = tasksFromDb.filter { it.done }
 
-    val doneCount = list.count { it.done }
-    val total = list.size
+    val total = tasksFromDb.size
+    val doneCount = doneTasks.size
     var showUpcoming by remember { mutableStateOf(false) }
+    var showDone by remember { mutableStateOf(false) }
+    var weighIn by remember { mutableStateOf<Task?>(null) }
+    var sessionInfo by remember { mutableStateOf<Task?>(null) }
+
+    fun tick(t: Task) {
+        if (!t.done && t.kind == TaskKind.WEIGH_IN) { weighIn = t; return }
+        scope.launch(Dispatchers.IO) { Repo.toggleDone(t) }
+    }
+    fun open(t: Task) {
+        when {
+            isLoggable(t) -> onOpenSession(t.id)
+            t.kind == TaskKind.SESSION -> sessionInfo = t
+            else -> ctx.startActivity(QuickAddActivity.intent(ctx, taskId = t.id))
+        }
+    }
 
     val listState = rememberLazyListState()
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
@@ -102,24 +135,28 @@ fun TodayScreen(modifier: Modifier) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             item(key = "header") {
-                Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 28.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(LocalDate.ofEpochDay(today).format(DateTimeFormatter.ofPattern("EEEE d MMMM")),
-                        color = C.Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("Today", color = C.Ink, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                    if (total > 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Box(Modifier.fillMaxWidth()) {
+                    ContourLines(Modifier.matchParentSize().padding(bottom = 0.dp))
+                    Column(Modifier.padding(top = 32.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Column(Modifier.weight(1f)) {
+                                Text(LocalDate.ofEpochDay(today).format(DateTimeFormatter.ofPattern("EEEE d MMMM")),
+                                    color = C.Muted, fontSize = 13.sp)
+                                Text("Today", color = C.Ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (total > 0) Text("$doneCount of $total done", color = C.Muted, fontSize = 14.sp,
+                                modifier = Modifier.padding(bottom = 6.dp))
+                        }
+                        if (total > 0) {
                             LinearProgressIndicator(
                                 progress = { doneCount.toFloat() / total },
-                                modifier = Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(99.dp)),
-                                color = C.Accent, trackColor = C.Track, drawStopIndicator = {},
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                color = C.Accent, trackColor = C.Surface2, drawStopIndicator = {},
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Text("$doneCount of $total done", color = C.Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -127,31 +164,51 @@ fun TodayScreen(modifier: Modifier) {
 
             if (list.isEmpty()) {
                 item(key = "empty") {
-                    Text("Nothing here yet. Tap Add, or the mic, to put something on today’s list.",
-                        color = C.Muted, fontSize = 16.sp, modifier = Modifier.padding(8.dp))
+                    Text(
+                        if (doneCount > 0) "All done for today." else "Nothing here yet. Tap Add, or the mic, to put something on today’s list.",
+                        color = C.Muted, fontSize = 16.sp, modifier = Modifier.padding(vertical = 12.dp))
                 }
             }
 
             items(list, key = { it.id }) { t ->
                 ReorderableItem(reorderState, key = t.id) { isDragging ->
-                    TaskRow(
-                        t = t, today = today, lifted = isDragging,
-                        onToggle = { scope.launch(Dispatchers.IO) { Repo.toggleDone(t) } },
-                        onOpen = { ctx.startActivity(QuickAddActivity.intent(ctx, taskId = t.id)) },
-                        handle = {
-                            IconButton(
-                                onClick = {},
-                                modifier = Modifier.draggableHandle(
-                                    onDragStarted = { dragging = true },
-                                    onDragStopped = {
-                                        dragging = false
-                                        val snapshot = list
-                                        scope.launch(Dispatchers.IO) { Repo.reorder(snapshot) }
-                                    },
-                                ),
-                            ) { Icon(Icons.Filled.DragIndicator, contentDescription = "Drag to reorder", tint = C.Outline) }
-                        },
-                    )
+                    val handle: @Composable () -> Unit = {
+                        IconButton(
+                            onClick = {},
+                            modifier = Modifier.draggableHandle(
+                                onDragStarted = { dragging = true },
+                                onDragStopped = {
+                                    dragging = false
+                                    val snapshot = list
+                                    scope.launch(Dispatchers.IO) { Repo.reorder(snapshot) }
+                                },
+                            ),
+                        ) { Icon(Icons.Filled.DragIndicator, contentDescription = "Drag to reorder", tint = C.Outline) }
+                    }
+                    if (t.id == list.first().id) {
+                        Column {
+                            NextUpCard(t, today, isDragging, onDone = { tick(t) }, onOpen = { open(t) }, handle = handle)
+                            if (list.size > 1) SectionLabel("Later today", Modifier.padding(top = 20.dp, bottom = 4.dp))
+                        }
+                    } else {
+                        TaskRow(t, today, isDragging, onToggle = { tick(t) }, onOpen = { open(t) }, handle = handle)
+                    }
+                }
+            }
+
+            if (doneTasks.isNotEmpty()) {
+                item(key = "done-header") {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showDone = !showDone }
+                            .padding(vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionLabel("${doneTasks.size} done", Modifier.weight(1f))
+                        Icon(if (showDone) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = C.Muted)
+                    }
+                }
+                if (showDone) items(doneTasks, key = { "d" + it.id }) { t ->
+                    TaskRow(t, today, false, onToggle = { tick(t) }, onOpen = { open(t) }, handle = {})
                 }
             }
 
@@ -159,11 +216,10 @@ fun TodayScreen(modifier: Modifier) {
                 item(key = "upcoming-header") {
                     Row(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable { showUpcoming = !showUpcoming }.padding(horizontal = 8.dp, vertical = 14.dp),
+                            .clickable { showUpcoming = !showUpcoming }.padding(vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Upcoming (${upcoming.size})", color = C.Muted, fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        SectionLabel("Upcoming (${upcoming.size})", Modifier.weight(1f))
                         Icon(if (showUpcoming) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = C.Muted)
                     }
                 }
@@ -172,12 +228,14 @@ fun TodayScreen(modifier: Modifier) {
                         val label = if (t.dueEpochDay == today + 1) "Tomorrow"
                                     else LocalDate.ofEpochDay(t.dueEpochDay ?: today).format(DateTimeFormatter.ofPattern("EEE d MMM"))
                         Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Surface)
-                                .clickable { ctx.startActivity(QuickAddActivity.intent(ctx, taskId = t.id)) }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { open(t) }
+                                .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(t.title, color = C.Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                Text(t.title, color = C.Ink, fontSize = 15.sp)
+                                t.tag?.let { Row(Modifier.padding(top = 4.dp)) { Tag(it, small = true) } }
+                            }
                             Text(label, color = C.Muted, fontSize = 13.sp)
                         }
                     }
@@ -188,18 +246,99 @@ fun TodayScreen(modifier: Modifier) {
         Row(
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             FloatingActionButton(
                 onClick = { ctx.startActivity(QuickAddActivity.intent(ctx, voice = true)) },
-                containerColor = C.Surface2, contentColor = C.Ink, shape = RoundedCornerShape(18.dp),
+                containerColor = C.Surface2, contentColor = C.Ink, shape = RoundedCornerShape(28.dp),
             ) { Icon(Icons.Filled.Mic, contentDescription = "Add by voice") }
-            ExtendedFloatingActionButton(
+            FloatingActionButton(
                 onClick = { ctx.startActivity(QuickAddActivity.intent(ctx)) },
-                containerColor = C.Accent, contentColor = Color.White, shape = RoundedCornerShape(18.dp),
-                icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            )
+                containerColor = C.Accent, contentColor = C.OnAccent, shape = RoundedCornerShape(28.dp),
+            ) { Icon(Icons.Filled.Add, contentDescription = "Add task") }
         }
     }
+
+    weighIn?.let { t ->
+        WeighInDialog(
+            onSave = { kg -> weighIn = null; scope.launch(Dispatchers.IO) { Repo.completeWeighIn(t, kg) } },
+            onSkip = { weighIn = null; scope.launch(Dispatchers.IO) { Repo.completeWeighIn(t, null) } },
+            onCancel = { weighIn = null },
+        )
+    }
+
+    sessionInfo?.let { t ->
+        AlertDialog(
+            onDismissRequest = { sessionInfo = null },
+            containerColor = C.Surface,
+            title = { Text(t.title, color = C.Ink) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    t.tag?.let { Row(Modifier.padding(bottom = 10.dp)) { Tag(it) } }
+                    Text(OpenAthlete.readable(t.details).ifBlank { "No details in OpenAthlete." }, color = C.Ink, fontSize = 14.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { sessionInfo = null; if (!t.done) tick(t) }) {
+                    Text(if (t.done) "Close" else "Mark done", color = C.Accent)
+                }
+            },
+            dismissButton = { if (!t.done) TextButton(onClick = { sessionInfo = null }) { Text("Close", color = C.Muted) } },
+        )
+    }
+}
+
+@Composable
+private fun NextUpCard(
+    t: Task, today: Long, lifted: Boolean,
+    onDone: () -> Unit, onOpen: () -> Unit, handle: @Composable () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (lifted) C.Surface2 else C.Soft)
+            .clickable(onClick = onOpen).padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Next up", color = C.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            t.tag?.let { Tag(it) }
+            handle()
+        }
+        Text(t.title, color = C.Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, lineHeight = 30.sp,
+            modifier = Modifier.padding(end = 12.dp))
+        val meta = when {
+            t.kind == TaskKind.SESSION -> sessionMeta(t)
+            t.kind == TaskKind.WEIGH_IN -> "Asks for your weight when ticked"
+            else -> metaFor(t, today)
+        }
+        if (meta.isNotEmpty()) Text(meta, color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(end = 12.dp))
+        Row(Modifier.padding(end = 12.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val primary = when {
+                isLoggable(t) -> "Start logging"
+                t.kind == TaskKind.WEIGH_IN -> "Enter weight"
+                else -> "Done"
+            }
+            Button(
+                onClick = if (isLoggable(t)) onOpen else onDone,
+                modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.OnAccent),
+            ) { Text(primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            OutlinedButton(
+                onClick = if (isLoggable(t) || t.kind == TaskKind.WEIGH_IN) onDone else onOpen,
+                modifier = Modifier.height(48.dp), shape = RoundedCornerShape(24.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, C.Track),
+            ) {
+                Text(if (isLoggable(t) || t.kind == TaskKind.WEIGH_IN) "Done" else "Edit", color = C.Ink, fontSize = 15.sp)
+            }
+        }
+    }
+}
+
+private fun metaFor(t: Task, today: Long): String {
+    val carried = (today - (t.dueEpochDay ?: today)).toInt()
+    val parts = mutableListOf<String>()
+    if (carried == 1) parts.add("Carried over from yesterday") else if (carried > 1) parts.add("Carried over $carried days")
+    if (t.ruleId != null) parts.add("Repeats")
+    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -208,48 +347,44 @@ private fun TaskRow(
     onToggle: () -> Unit, onOpen: () -> Unit, handle: @Composable () -> Unit,
 ) {
     val carriedDays = (today - (t.dueEpochDay ?: today)).toInt()
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-            .background(if (lifted) C.Surface2 else C.Surface)
-            .clickable(onClick = onOpen).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onToggle),
-            contentAlignment = Alignment.Center,
+    Column(Modifier.fillMaxWidth().background(if (lifted) C.Surface2 else C.Bg)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onOpen).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier.size(28.dp).clip(CircleShape)
-                    .background(if (t.done) C.Accent else Color.Transparent)
-                    .border(2.dp, if (t.done) C.Accent else C.DoneText, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (t.done) Icon(Icons.Filled.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                t.title, fontSize = 17.sp,
-                color = if (t.done) C.DoneText else C.Ink,
-                fontWeight = if (t.done) FontWeight.Normal else FontWeight.Medium,
-                textDecoration = if (t.done) TextDecoration.LineThrough else null,
-            )
-            if (!t.done && (carriedDays > 0 || t.ruleId != null)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (carriedDays > 0) Pill(
-                        if (carriedDays == 1) "Carried over · 1 day" else "Carried over · $carriedDays days",
-                        C.Amber, C.AmberBg)
-                    if (t.ruleId != null) Pill("↻ Repeats", C.AccentText, C.Chip)
+            TickCircle(t.done, onToggle)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    t.title, fontSize = 16.sp,
+                    color = if (t.done) C.DoneText else C.Ink,
+                    textDecoration = if (t.done) TextDecoration.LineThrough else null,
+                )
+                if (!t.done) {
+                    val sub = when (t.kind) {
+                        TaskKind.SESSION -> sessionMeta(t)
+                        TaskKind.WEIGH_IN -> "Asks for your weight"
+                        else -> null
+                    }
+                    if (t.tag != null || carriedDays > 0 || t.ruleId != null || sub != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            t.tag?.let { Tag(it, small = true) }
+                            if (carriedDays > 0) Pill(if (carriedDays == 1) "Carried over · 1 day" else "Carried over · $carriedDays days",
+                                C.Amber, C.AmberBg)
+                            if (t.ruleId != null) Pill("↻ Repeats", C.AccentText, C.Chip)
+                            sub?.let { Text(it, color = C.Muted, fontSize = 12.sp, maxLines = 1) }
+                        }
+                    }
                 }
             }
+            handle()
         }
-        handle()
+        Box(Modifier.fillMaxWidth().height(1.dp).background(C.Track))
     }
 }
 
 @Composable
-fun Pill(text: String, fg: Color, bg: Color) {
-    Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(bg).padding(horizontal = 8.dp, vertical = 3.dp))
+fun Pill(text: String, fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color) {
+    Text(text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(bg).padding(horizontal = 8.dp, vertical = 2.dp))
 }

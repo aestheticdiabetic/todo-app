@@ -11,6 +11,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** A single to-do. Dated tasks have dueEpochDay; Someday tasks have someday = true. */
@@ -29,7 +31,20 @@ data class Task(
     /** Set when this task was created by a recurring rule. */
     val ruleId: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** TaskKind: null for an ordinary task, WEIGH_IN asks for a weight when ticked, SESSION came from OpenAthlete. */
+    val kind: String? = null,
+    /** Short label shown beside the title, e.g. Run or Gym. */
+    val tag: String? = null,
+    /** Longer text, e.g. an OpenAthlete session description. */
+    val details: String? = null,
+    /** OpenAthlete event UID, so each sync updates the same task. */
+    val externalId: String? = null,
 )
+
+object TaskKind {
+    const val WEIGH_IN = "WEIGH_IN"
+    const val SESSION = "SESSION"
+}
 
 /** A recurring task. Instances are generated as ordinary Tasks for today and tomorrow. */
 @Entity(tableName = "rules")
@@ -45,6 +60,8 @@ data class RecurringRule(
     val startEpochDay: Long,
     val generatedThrough: Long,
     val active: Boolean = true,
+    /** Copied onto each generated task as Task.kind (see TaskKind). */
+    val taskKind: String? = null,
 )
 
 object MsgType {
@@ -127,6 +144,15 @@ interface TaskDao {
     @Query("DELETE FROM tasks WHERE ruleId = :ruleId AND done = 0 AND dueEpochDay > :today")
     suspend fun deleteFutureForRule(ruleId: Long, today: Long)
 
+    @Query("SELECT * FROM tasks WHERE externalId = :uid LIMIT 1")
+    suspend fun byExternalId(uid: String): Task?
+
+    @Query("SELECT * FROM tasks WHERE externalId IS NOT NULL AND done = 0 AND dueEpochDay >= :today")
+    suspend fun openExternal(today: Long): List<Task>
+
+    @Query("UPDATE tasks SET kind = :kind WHERE ruleId = :ruleId AND done = 0")
+    suspend fun setKindForRule(ruleId: Long, kind: String?)
+
     @Insert suspend fun insert(t: Task): Long
     @Update suspend fun update(t: Task)
     @Update suspend fun updateAll(ts: List<Task>)
@@ -151,14 +177,41 @@ interface ScheduleDao {
     @Delete suspend fun delete(s: ReminderSchedule)
 }
 
-@Database(entities = [Task::class, RecurringRule::class, ReminderSchedule::class], version = 1, exportSchema = false)
+@Database(
+    entities = [Task::class, RecurringRule::class, ReminderSchedule::class,
+        Exercise::class, WorkoutSet::class, WeightEntry::class],
+    version = 2, exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tasks(): TaskDao
     abstract fun rules(): RuleDao
     abstract fun schedules(): ScheduleDao
+    abstract fun exercises(): ExerciseDao
+    abstract fun sets(): SetDao
+    abstract fun weights(): WeightDao
 
     companion object {
+        /** Adds the fitness tables and the new task columns. Existing tasks, rules and reminders are kept. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `kind` TEXT")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `tag` TEXT")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `details` TEXT")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `externalId` TEXT")
+                db.execSQL("ALTER TABLE `rules` ADD COLUMN `taskKind` TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `exercises` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `muscle` TEXT NOT NULL, `sub` TEXT, `secondary` TEXT, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `sets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`exerciseId` INTEGER NOT NULL, `epochDay` INTEGER NOT NULL, `kg` REAL NOT NULL, `reps` INTEGER NOT NULL, " +
+                    "`timed` INTEGER NOT NULL, `taskId` INTEGER, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `weights` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`epochDay` INTEGER NOT NULL, `kg` REAL NOT NULL, `createdAt` INTEGER NOT NULL)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
-            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "todo.db").build()
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "todo.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }
