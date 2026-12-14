@@ -31,6 +31,12 @@ android {
         }
     }
 
+    // On GitHub, never fall back to a throwaway debug key: an APK signed with a different key
+    // can't install over the app on the phone ("App not installed").
+    if (System.getenv("GITHUB_ACTIONS") == "true" && !keystore.exists()) {
+        throw GradleException("Signing key missing: set the KEYSTORE_B64, KEYSTORE_PASSWORD and KEY_ALIAS secrets")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
