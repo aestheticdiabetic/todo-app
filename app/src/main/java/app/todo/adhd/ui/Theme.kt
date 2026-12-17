@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +53,26 @@ object Palettes {
 
     /** The saved choice. Safe to call before the UI exists (widgets use it). */
     fun saved(): Palette = byName(Repo.prefs().getString("theme", null))
+}
+
+/**
+ * Quiet background tints that mark OpenAthlete sessions in the list, so they stand apart from ordinary
+ * tasks without a badge. Each hue is only washed lightly over the theme background, so it works on all six themes.
+ */
+object SessionTint {
+    fun hue(tag: String?): Color? = when (tag) {
+        null -> null
+        "Run", "Trail run", "Walk" -> Color(0xFF62C9A5)
+        "Gym" -> Color(0xFFE58C7C)
+        "Ride" -> Color(0xFF6FA8E8)
+        "Swim" -> Color(0xFF5CC6EA)
+        "Race" -> Color(0xFFE5C46B)
+        else -> Color(0xFF9AA5B1)
+    }
+
+    /** [base] with the session's hue washed over it at [strength] (0–1), or null for ordinary tasks. */
+    fun over(tag: String?, base: Color, strength: Float = 0.13f): Color? =
+        hue(tag)?.copy(alpha = strength)?.compositeOver(base)
 }
 
 /** Current colours. Reading these inside a composable redraws it when the theme changes. */

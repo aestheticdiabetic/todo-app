@@ -9,10 +9,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.LocalSize
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
@@ -34,9 +36,11 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import app.todo.adhd.data.Repo
 import app.todo.adhd.data.Task
+import app.todo.adhd.data.TaskKind
 import app.todo.adhd.ui.MainActivity
 import app.todo.adhd.ui.Palettes
 import app.todo.adhd.ui.QuickAddActivity
+import app.todo.adhd.ui.SessionTint
 
 private val pal get() = Palettes.saved()
 private val Surface get() = ColorProvider(pal.surface)
@@ -47,6 +51,13 @@ private val Ink get() = ColorProvider(pal.text)
 private val Muted get() = ColorProvider(pal.muted)
 private val Amber = ColorProvider(Color(0xFFFFB870))
 private val AccentSoft get() = ColorProvider(pal.accent)
+
+/** Dot colour for a task in a widget: amber if carried over, the session hue for Run/Gym etc., else the accent. */
+private fun dotFor(t: Task, today: Long): ColorProvider = when {
+    (t.dueEpochDay ?: today) < today -> Amber
+    t.kind == TaskKind.SESSION -> SessionTint.hue(t.tag)?.let { ColorProvider(it) } ?: AccentSoft
+    else -> AccentSoft
+}
 
 object Widgets {
     suspend fun updateAll(ctx: Context) {
@@ -69,25 +80,47 @@ private fun AddButton(size: Int) {
 }
 
 class SmallWidget : GlanceAppWidget() {
+    // Exact sizing so the widget can show as many task lines as actually fit (2–3 on a 2×2).
+    override val sizeMode = SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         Repo.init(context)
         val today = Repo.today()
         val flow = Repo.db.tasks().todayFlow(today)
         provideContent {
             val tasks by flow.collectAsState(initial = emptyList())
-            val left = tasks.count { !it.done }
+            val open = tasks.filter { !it.done }
+            // Height left after padding (24) and the + row (36 + 6 gap), at ~24dp per task line.
+            val fits = ((LocalSize.current.height.value - 66f) / 24f).toInt().coerceIn(1, 3)
+            val shown = open.take(fits)
             Column(
-                modifier = GlanceModifier.fillMaxSize().background(Surface).cornerRadius(24.dp).padding(14.dp)
+                modifier = GlanceModifier.fillMaxSize().background(Surface).cornerRadius(24.dp).padding(12.dp)
                     .clickable(actionStartActivity<MainActivity>()),
             ) {
-                Text("Today", style = TextStyle(color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium))
-                Spacer(GlanceModifier.defaultWeight())
-                Text("$left", style = TextStyle(color = Ink, fontSize = 44.sp, fontWeight = FontWeight.Bold))
-                Spacer(GlanceModifier.defaultWeight())
+                Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+                    if (open.isEmpty()) {
+                        Text(if (tasks.isEmpty()) "Nothing yet" else "All done",
+                            style = TextStyle(color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                            modifier = GlanceModifier.padding(start = 2.dp, top = 2.dp))
+                    }
+                    shown.forEach { t ->
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth().height(24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = GlanceModifier.size(6.dp).background(dotFor(t, today)).cornerRadius(3.dp)) {}
+                            Spacer(GlanceModifier.width(8.dp))
+                            Text(t.title, maxLines = 1,
+                                style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                        }
+                    }
+                }
+                Spacer(GlanceModifier.height(6.dp))
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("left to do", style = TextStyle(color = Ink, fontSize = 14.sp),
-                        modifier = GlanceModifier.defaultWeight())
-                    AddButton(40)
+                    Text(if (open.size > shown.size) "+${open.size - shown.size} more" else "",
+                        style = TextStyle(color = Muted, fontSize = 12.sp),
+                        modifier = GlanceModifier.defaultWeight().padding(start = 2.dp))
+                    AddButton(36)
                 }
             }
         }
@@ -133,8 +166,7 @@ class LargeWidget : GlanceAppWidget() {
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val carried = (t.dueEpochDay ?: today) < today
-                Box(modifier = GlanceModifier.size(8.dp).background(if (carried) Amber else AccentSoft).cornerRadius(4.dp)) {}
+                Box(modifier = GlanceModifier.size(8.dp).background(dotFor(t, today)).cornerRadius(4.dp)) {}
                 Spacer(GlanceModifier.width(10.dp))
                 Text(t.title, maxLines = 1, style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium))
             }

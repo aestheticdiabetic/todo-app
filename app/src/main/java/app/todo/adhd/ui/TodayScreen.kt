@@ -77,14 +77,14 @@ fun rememberToday(): Long {
     return today
 }
 
-/** "45 min · 7 exercises" style summary for an OpenAthlete task. */
+/** "Gym · 45 min · 7 exercises" style summary for an OpenAthlete task (the type is named in words, not a badge). */
 fun sessionMeta(t: Task): String {
     val parts = mutableListOf<String>()
     t.details?.lines()?.firstOrNull { it.startsWith("Duration:") }?.let { parts.add(it.removePrefix("Duration:").trim()) }
     t.details?.lines()?.firstOrNull { it.startsWith("Distance:") }?.let { parts.add(it.removePrefix("Distance:").trim()) }
     val n = OpenAthlete.exercises(t.details).size
     if (n > 0) parts.add("$n exercises")
-    return (listOf("From OpenAthlete") + parts).joinToString(" · ")
+    return (listOf(t.tag ?: "From OpenAthlete") + parts).joinToString(" · ")
 }
 
 fun isLoggable(t: Task) = t.kind == TaskKind.SESSION && OpenAthlete.exercises(t.details).isNotEmpty()
@@ -95,7 +95,9 @@ fun TodayScreen(modifier: Modifier, onOpenSession: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     val today = rememberToday()
     val tasksFromDb by remember(today) { Repo.db.tasks().todayFlow(today) }.collectAsState(initial = emptyList())
-    val upcoming by remember(today) { Repo.db.tasks().upcomingFlow(today) }.collectAsState(initial = emptyList())
+    val upcomingAll by remember(today) { Repo.db.tasks().upcomingFlow(today) }.collectAsState(initial = emptyList())
+    // The Upcoming section only looks one day ahead: tomorrow's tasks, and its count matches that.
+    val upcoming = upcomingAll.filter { it.dueEpochDay == today + 1 }
 
     // Local copy of the open tasks so dragging is smooth; synced from the database whenever not dragging.
     var list by remember { mutableStateOf(listOf<Task>()) }
@@ -219,24 +221,23 @@ fun TodayScreen(modifier: Modifier, onOpenSession: (Long) -> Unit) {
                             .clickable { showUpcoming = !showUpcoming }.padding(vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SectionLabel("Upcoming (${upcoming.size})", Modifier.weight(1f))
+                        SectionLabel("Tomorrow (${upcoming.size})", Modifier.weight(1f))
                         Icon(if (showUpcoming) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = C.Muted)
                     }
                 }
                 if (showUpcoming) {
                     items(upcoming, key = { "u" + it.id }) { t ->
-                        val label = if (t.dueEpochDay == today + 1) "Tomorrow"
-                                    else LocalDate.ofEpochDay(t.dueEpochDay ?: today).format(DateTimeFormatter.ofPattern("EEE d MMM"))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { open(t) }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        val tint = if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, C.Bg) else null
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = if (tint != null) 3.dp else 0.dp)
+                                .clip(RoundedCornerShape(14.dp)).background(tint ?: C.Bg).clickable { open(t) }
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = if (tint != null) 12.dp else 0.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.Center,
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(t.title, color = C.Ink, fontSize = 15.sp)
-                                t.tag?.let { Row(Modifier.padding(top = 4.dp)) { Tag(it, small = true) } }
-                            }
-                            Text(label, color = C.Muted, fontSize = 13.sp)
+                            Text(t.title, color = C.Ink, fontSize = 15.sp)
+                            if (t.kind == TaskKind.SESSION) Text(sessionMeta(t), color = C.Muted, fontSize = 12.sp, maxLines = 1,
+                                modifier = Modifier.padding(top = 2.dp))
                         }
                     }
                 }
@@ -294,13 +295,16 @@ private fun NextUpCard(
     onDone: () -> Unit, onOpen: () -> Unit, handle: @Composable () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (lifted) C.Surface2 else C.Soft)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(
+                if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, if (lifted) C.Surface2 else C.Surface, 0.18f) ?: C.Soft
+                else if (lifted) C.Surface2 else C.Soft
+            )
             .clickable(onClick = onOpen).padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Next up", color = C.Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            t.tag?.let { Tag(it) }
             handle()
         }
         Text(t.title, color = C.Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, lineHeight = 30.sp,
@@ -347,9 +351,16 @@ private fun TaskRow(
     onToggle: () -> Unit, onOpen: () -> Unit, handle: @Composable () -> Unit,
 ) {
     val carriedDays = (today - (t.dueEpochDay ?: today)).toInt()
-    Column(Modifier.fillMaxWidth().background(if (lifted) C.Surface2 else C.Bg)) {
+    val base = if (lifted) C.Surface2 else C.Bg
+    val tint = if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, base, if (t.done) 0.07f else 0.13f) else null
+    Column(
+        Modifier.fillMaxWidth()
+            .then(if (tint != null) Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)) else Modifier)
+            .background(tint ?: base)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onOpen).padding(vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onOpen)
+                .padding(vertical = 6.dp).padding(end = if (tint != null) 4.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TickCircle(t.done, onToggle)
@@ -366,9 +377,8 @@ private fun TaskRow(
                         TaskKind.WEIGH_IN -> "Asks for your weight"
                         else -> null
                     }
-                    if (t.tag != null || carriedDays > 0 || t.ruleId != null || sub != null) {
+                    if (carriedDays > 0 || t.ruleId != null || sub != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            t.tag?.let { Tag(it, small = true) }
                             if (carriedDays > 0) Pill(if (carriedDays == 1) "Carried over · 1 day" else "Carried over · $carriedDays days",
                                 C.Amber, C.AmberBg)
                             if (t.ruleId != null) Pill("↻ Repeats", C.AccentText, C.Chip)
@@ -379,7 +389,8 @@ private fun TaskRow(
             }
             handle()
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(C.Track))
+        // Tinted session rows are their own rounded block, so they skip the divider line.
+        if (tint == null) Box(Modifier.fillMaxWidth().height(1.dp).background(C.Track))
     }
 }
 
