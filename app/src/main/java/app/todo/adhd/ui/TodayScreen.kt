@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -86,6 +88,14 @@ fun sessionMeta(t: Task): String {
     if (n > 0) parts.add("$n exercises")
     return (listOf(t.tag ?: "From OpenAthlete") + parts).joinToString(" · ")
 }
+
+/**
+ * Background for a task block: sessions get their Run/Gym/... hue, tasks you added get the theme accent,
+ * both washed over [base] at the same [strength] so every row reads with equal weight.
+ */
+fun taskTint(t: Task, base: Color, strength: Float = 0.13f): Color =
+    (if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, base, strength) else null)
+        ?: C.Accent.copy(alpha = strength).compositeOver(base)
 
 fun isLoggable(t: Task) = t.kind == TaskKind.SESSION && OpenAthlete.exercises(t.details).isNotEmpty()
 
@@ -227,12 +237,11 @@ fun TodayScreen(modifier: Modifier, onOpenSession: (Long) -> Unit) {
                 }
                 if (showUpcoming) {
                     items(upcoming, key = { "u" + it.id }) { t ->
-                        val tint = if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, C.Bg) else null
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = if (tint != null) 3.dp else 0.dp)
-                                .clip(RoundedCornerShape(14.dp)).background(tint ?: C.Bg).clickable { open(t) }
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(14.dp)).background(taskTint(t, C.Bg)).clickable { open(t) }
                                 .heightIn(min = 52.dp)
-                                .padding(horizontal = if (tint != null) 12.dp else 0.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(t.title, color = C.Ink, fontSize = 15.sp)
@@ -297,8 +306,7 @@ private fun NextUpCard(
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
             .background(
-                if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, if (lifted) C.Surface2 else C.Surface, 0.18f) ?: C.Soft
-                else if (lifted) C.Surface2 else C.Soft
+                taskTint(t, if (lifted) C.Surface2 else C.Surface, 0.18f)
             )
             .clickable(onClick = onOpen).padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -352,15 +360,15 @@ private fun TaskRow(
 ) {
     val carriedDays = (today - (t.dueEpochDay ?: today)).toInt()
     val base = if (lifted) C.Surface2 else C.Bg
-    val tint = if (t.kind == TaskKind.SESSION) SessionTint.over(t.tag, base, if (t.done) 0.07f else 0.13f) else null
+    val tint = taskTint(t, base, if (t.done) 0.07f else 0.13f)
     Column(
         Modifier.fillMaxWidth()
-            .then(if (tint != null) Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)) else Modifier)
-            .background(tint ?: base)
+            .padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+            .background(tint)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onOpen)
-                .padding(vertical = 6.dp).padding(end = if (tint != null) 4.dp else 0.dp),
+                .padding(vertical = 6.dp).padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TickCircle(t.done, onToggle)
@@ -379,8 +387,9 @@ private fun TaskRow(
                     }
                     if (carriedDays > 0 || t.ruleId != null || sub != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (carriedDays > 0) Pill(if (carriedDays == 1) "Carried over · 1 day" else "Carried over · $carriedDays days",
-                                C.Amber, C.AmberBg)
+                            // Carried-over pill: amber toned down by half (blended 50% into the row colour).
+                            if (carriedDays > 0) Pill(if (carriedDays == 1) "1 day ago" else "$carriedDays days ago",
+                                C.Amber.copy(alpha = 0.5f).compositeOver(tint), C.AmberBg.copy(alpha = 0.5f).compositeOver(tint))
                             if (t.ruleId != null) Pill("↻ Repeats", C.AccentText, C.Chip)
                             sub?.let { Text(it, color = C.Muted, fontSize = 12.sp, maxLines = 1) }
                         }
@@ -389,8 +398,6 @@ private fun TaskRow(
             }
             handle()
         }
-        // Tinted session rows are their own rounded block, so they skip the divider line.
-        if (tint == null) Box(Modifier.fillMaxWidth().height(1.dp).background(C.Track))
     }
 }
 
